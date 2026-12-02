@@ -10,6 +10,7 @@
 
 | Skill | 做什么 |
 |---|---|
+| [`lark-personal-inbox`](skills/lark-personal-inbox/SKILL.md) | 个人待办速配：消息生成草稿、私聊确认、按链接查重、私聊调用 Codex 执行并接收结果 |
 | `lark-doc-personal` | 用 user 身份把 markdown 创建到个人云空间。**飞书个人版用这个。** |
 | `lark-doc-deliver`  | 用 bot 创建 docx，转所有权给指定员工，发消息到群聊。**企业版多人协作场景。** |
 | `doc-summary`       | 按场景配置（关键词 + 团队成员）搜飞书文档，汇总后调 `lark-doc-deliver` 发布 |
