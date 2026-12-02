@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -47,6 +48,40 @@ def valid_link(link):
     return parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
 
 
+def execute_task(db, message_id, rid, instruction):
+    workspace = os.environ.get("INBOX_CODEX_WORKDIR")
+    if not workspace or not Path(workspace).is_dir():
+        return "请先配置 INBOX_CODEX_WORKDIR 为供 Codex 使用的目录。"
+    previous = db.execute("SELECT result FROM runs WHERE message_id=?", (message_id,)).fetchone()
+    if previous:
+        return previous[0] or "该指令已启动，结果尚未保存；请先核对运行情况。"
+    item = table("+record-get", "--record-id", rid, "--format", "json")
+    fields = dict(zip(item["fields"], item["data"][0]))
+    if fields["状态"] != "待处理":
+        return "只有待处理事项可以执行。"
+    db.execute("INSERT INTO runs(message_id) VALUES (?)", (message_id,))
+    db.commit()  # Claim before invoking Codex so event redelivery cannot start a second run.
+    prompt = json.dumps({"任务标题": fields["标题"], "本人指令": instruction}, ensure_ascii=False)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "answer.txt"
+            subprocess.run(["codex", "exec", "--ignore-user-config", "--ephemeral",
+                            "--sandbox", "read-only", "--skip-git-repo-check",
+                            "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
+                            "-c", 'shell_environment_policy.inherit="none"',
+                            "--cd", workspace, "--output-last-message", str(output), "-"],
+                           input=prompt, text=True, timeout=180, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            answer = output.read_text().strip()
+            if not answer:
+                raise ValueError("empty output")
+            result = f"Codex 结果 {rid}：\n{answer}"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        result = f"Codex 未返回结果：{rid}。请核对 CLI 登录、版本和工作目录，再发一条执行指令。"
+    db.execute("UPDATE runs SET result=? WHERE message_id=?", (result, message_id))
+    return result
+
+
 def handle(event, db):
     if event.get("sender_id") != os.environ["INBOX_OWNER"] or event.get("message_type") != "text":
         return None
@@ -79,6 +114,11 @@ def handle(event, db):
         return f"待确认：{title}\n{link}\n私聊回复：确认 {key}"
     if event.get("chat_type") != "p2p":
         return None
+    if text.startswith("执行 "):
+        match = re.fullmatch(r"执行 (rec[A-Za-z0-9]+)\s+(.+)", text, re.DOTALL)
+        if not match:
+            return "用法：执行 <记录号> <希望 Codex 完成的具体任务>"
+        return execute_task(db, event["message_id"], *match.groups())
     if text.startswith("确认 "):
         key = text[3:].strip()
         draft = db.execute("SELECT title, link FROM drafts WHERE id=?", (key,)).fetchone()
@@ -110,6 +150,7 @@ def main():
     store.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(store / "drafts.db") as db:
         db.execute("CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, title TEXT, link TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS runs(message_id TEXT PRIMARY KEY, result TEXT)")
         with subprocess.Popen(command("event", "consume", "im.message.receive_v1"), stdout=subprocess.PIPE, text=True) as events:
             for line in events.stdout:
                 try:

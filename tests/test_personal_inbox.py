@@ -50,3 +50,24 @@ class InboxFlow(unittest.TestCase):
             private("完成 rec1")
             self.assertIn("没有待处理", private("我的待办"))
             self.assertIn("已有记录", private(confirm))
+
+    def test_execute_only_for_owner_in_private_and_once_per_event(self):
+        import tempfile
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE runs(message_id TEXT PRIMARY KEY, result TEXT)")
+        event = dict(sender_id="owner", message_id="m2", chat_type="p2p",
+                     message_type="text", content="执行 rec1 列出三个步骤")
+
+        def runner(args, **kwargs):
+            self.assertIn("三个步骤", kwargs["input"])
+            self.assertIn("read-only", args)
+            Path(args[args.index("--output-last-message") + 1]).write_text("步骤一")
+
+        item = {"fields": ["标题", "状态"], "data": [["整理步骤", "待处理"]]}
+        with tempfile.TemporaryDirectory() as workspace, patch.dict(os.environ, INBOX_OWNER="owner", INBOX_CODEX_WORKDIR=workspace), patch.object(inbox, "table", return_value=item), patch.object(inbox.subprocess, "run", side_effect=runner) as run:
+            self.assertIsNone(inbox.handle(dict(event, sender_id="other"), db))
+            self.assertIsNone(inbox.handle(dict(event, chat_type="group"), db))
+            self.assertIn("步骤一", inbox.handle(event, db))
+            self.assertIn("步骤一", inbox.handle(event, db))
+            self.assertEqual(run.call_count, 1)
