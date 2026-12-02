@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SKILLS=(lark-doc-personal lark-doc-deliver doc-summary weekly-report progress-report meeting-action-sync)
+SKILLS=(lark-doc-personal lark-doc-deliver doc-summary weekly-report progress-report meeting-action-sync lark-personal-inbox)
 MANAGED_MARKER='<!-- managed-by: RoboZephyr/lark-skills -->'
 
 fail() {
@@ -60,8 +60,8 @@ for skill in "${SKILLS[@]}"; do
 done
 
 install_output="$(run_install)"
-printf '%s\n' "$install_output" | grep -Fq 'Installed 6 skill(s) for Codex' || \
-    fail "full Codex install did not report six installed skills"
+printf '%s\n' "$install_output" | grep -Fq 'Installed 7 skill(s) for Codex' || \
+    fail "full Codex install did not report seven installed skills"
 
 for skill in "${SKILLS[@]}"; do
     installed_dir="$TEST_HOME/.agents/skills/$skill"
@@ -85,12 +85,12 @@ for skill in "${SKILLS[@]}"; do
 done
 
 installed_count="$(find "$TEST_HOME/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-[ "$installed_count" = "6" ] || fail "expected six installed skill directories, got $installed_count"
+[ "$installed_count" = "${#SKILLS[@]}" ] || fail "expected seven installed skill directories, got $installed_count"
 
 # Reinstalling should update the generated launchers without creating duplicates.
 run_install >/dev/null
 installed_count="$(find "$TEST_HOME/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-[ "$installed_count" = "6" ] || fail "reinstall created duplicate skill directories"
+[ "$installed_count" = "${#SKILLS[@]}" ] || fail "reinstall created duplicate skill directories"
 
 # If a user adds anything to a generated directory, a reinstall must fail
 # before removing either the launcher or the added file.

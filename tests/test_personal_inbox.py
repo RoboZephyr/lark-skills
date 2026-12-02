@@ -1,0 +1,52 @@
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+
+script = Path(__file__).resolve().parents[1] / "skills/lark-personal-inbox/inbox.py"
+spec = importlib.util.spec_from_file_location("inbox", script)
+inbox = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inbox)
+
+
+class InboxFlow(unittest.TestCase):
+    def test_private_confirmation_and_repeated_source(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE drafts(id TEXT PRIMARY KEY, title TEXT, link TEXT)")
+        event = dict(sender_id="owner", message_id="msg1", chat_type="group",
+                     message_type="text", content="记待办", reply_to="source")
+        rows = {}
+
+        def table(verb, *args):
+            if verb == "+record-list":
+                field, _, value = json.loads(args[1])["conditions"][0]
+                ids = [key for key, row in rows.items() if row[field] == value]
+                return dict(record_id_list=ids, data=[[rows[key]["标题"]] for key in ids], has_more=False)
+            fields = json.loads(args[-1])
+            if "--record-id" in args:
+                rows[args[1]].update(fields)
+            else:
+                self.assertFalse(rows)
+                rows["rec1"] = fields
+            return {"record": {"record_id_list": ["rec1"]}}
+
+        message = dict(message_id="source", msg_type="text", content="核对说明 https://example.org/r/1")
+        with patch.dict(os.environ, INBOX_OWNER="owner"), patch.object(inbox, "table", table), patch.object(inbox, "call", return_value={"messages": [message]}):
+            self.assertIsNone(inbox.handle(dict(event, sender_id="other"), db))
+            preview = inbox.handle(event, db)
+            confirm = preview.split("私聊回复：")[1]
+            self.assertFalse(rows)
+            self.assertIsNone(inbox.handle(dict(event, content=confirm), db))
+            def private(text):
+                return inbox.handle(dict(event, chat_type="p2p", content=text), db)
+            self.assertIn("已记录", private(confirm))
+            self.assertIn("已有记录", private(confirm))
+            self.assertIn("核对说明", private("我的待办"))
+            private("完成 rec1")
+            self.assertIn("没有待处理", private("我的待办"))
+            self.assertIn("已有记录", private(confirm))

@@ -24,7 +24,7 @@ error() { echo -e "${RED}[ERROR]${NC} $*"; }
 MANAGED_MARKER='<!-- managed-by: RoboZephyr/lark-skills -->'
 
 # ---------- 可安装的 Skills ----------
-ALL_SKILLS=(lark-doc-personal lark-doc-deliver doc-summary weekly-report progress-report meeting-action-sync)
+ALL_SKILLS=(lark-doc-personal lark-doc-deliver doc-summary weekly-report progress-report meeting-action-sync lark-personal-inbox)
 
 usage() {
     echo -e "${BOLD}Lark Skills Installer${NC}"

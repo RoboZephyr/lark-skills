@@ -6,7 +6,7 @@ set -euo pipefail
 # 移除 Claude Code 和 Codex 的 skill 入口
 # ============================================================
 
-ALL_SKILLS=(lark-doc-personal lark-doc-deliver doc-summary weekly-report progress-report meeting-action-sync)
+ALL_SKILLS=(lark-doc-personal lark-doc-deliver doc-summary weekly-report progress-report meeting-action-sync lark-personal-inbox)
 
 MANAGED_MARKER='<!-- managed-by: RoboZephyr/lark-skills -->'
 
