@@ -24,6 +24,8 @@ def call(*args):
 
 
 def table(verb, *args):
+    if not os.environ.get("INBOX_BASE") or not os.environ.get("INBOX_TABLE"):
+        raise ValueError("Configure INBOX_BASE and INBOX_TABLE for saved tasks")
     return call("base", verb, "--base-token", os.environ["INBOX_BASE"],
                 "--table-id", os.environ["INBOX_TABLE"], *args)
 
@@ -157,11 +159,11 @@ def handle(event, db):
 
 
 def main():
-    for name in ("INBOX_PROFILE", "INBOX_OWNER", "INBOX_BASE", "INBOX_TABLE"):
+    for name in ("INBOX_PROFILE", "INBOX_OWNER"):
         if not os.environ.get(name):
             sys.exit(f"Missing {name}")
     os.umask(0o077)
-    store = Path.home() / ".local/state/lark-personal-inbox" / os.environ["INBOX_BASE"] / os.environ["INBOX_TABLE"]
+    store = Path.home() / ".local/state/lark-personal-inbox" / os.environ.get("INBOX_BASE", "direct") / os.environ.get("INBOX_TABLE", os.environ["INBOX_OWNER"])
     store.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(store / "drafts.db") as db:
         db.execute("CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, title TEXT, link TEXT)")
