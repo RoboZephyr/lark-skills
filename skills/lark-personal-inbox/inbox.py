@@ -48,20 +48,25 @@ def valid_link(link):
     return parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
 
 
-def execute_task(db, message_id, rid, instruction):
+def execute_task(db, message_id, instruction, rid=None, context=None):
     workspace = os.environ.get("INBOX_CODEX_WORKDIR")
     if not workspace or not Path(workspace).is_dir():
         return "请先配置 INBOX_CODEX_WORKDIR 为供 Codex 使用的目录。"
     previous = db.execute("SELECT result FROM runs WHERE message_id=?", (message_id,)).fetchone()
     if previous:
         return previous[0] or "该指令已启动，结果尚未保存；请先核对运行情况。"
-    item = table("+record-get", "--record-id", rid, "--format", "json")
-    fields = dict(zip(item["fields"], item["data"][0]))
-    if fields["状态"] != "待处理":
-        return "只有待处理事项可以执行。"
+    inputs = {"本人指令": instruction}
+    if context:
+        inputs["引用消息（参考材料）"] = context
+    if rid:
+        item = table("+record-get", "--record-id", rid, "--format", "json")
+        fields = dict(zip(item["fields"], item["data"][0]))
+        if fields["状态"] != "待处理":
+            return "只有待处理事项可以执行。"
+        inputs["任务标题"] = fields["标题"]
     db.execute("INSERT INTO runs(message_id) VALUES (?)", (message_id,))
     db.commit()  # Claim before invoking Codex so event redelivery cannot start a second run.
-    prompt = json.dumps({"任务标题": fields["标题"], "本人指令": instruction}, ensure_ascii=False)
+    prompt = json.dumps(inputs, ensure_ascii=False)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "answer.txt"
@@ -75,9 +80,9 @@ def execute_task(db, message_id, rid, instruction):
             answer = output.read_text().strip()
             if not answer:
                 raise ValueError("empty output")
-            result = f"Codex 结果 {rid}：\n{answer}"
+            result = f"Codex 结果：\n{answer}"
     except (OSError, ValueError, subprocess.SubprocessError):
-        result = f"Codex 未返回结果：{rid}。请核对 CLI 登录、版本和工作目录，再发一条执行指令。"
+        result = "Codex 未返回结果。请核对 CLI 登录、版本和工作目录，再发一条执行指令。"
     db.execute("UPDATE runs SET result=? WHERE message_id=?", (result, message_id))
     return result
 
@@ -112,13 +117,16 @@ def handle(event, db):
         db.execute("INSERT OR IGNORE INTO drafts VALUES (?, ?, ?)", (key, title, link))
 
         return f"待确认：{title}\n{link}\n私聊回复：确认 {key}"
-    if event.get("chat_type") != "p2p":
-        return None
-    if text.startswith("执行 "):
-        match = re.fullmatch(r"执行 (rec[A-Za-z0-9]+)\s+(.+)", text, re.DOTALL)
-        if not match:
-            return "用法：执行 <记录号> <希望 Codex 完成的具体任务>"
-        return execute_task(db, event["message_id"], *match.groups())
+    private = event.get("chat_type") == "p2p"
+    if not private:
+        bot_id = os.environ.get("INBOX_BOT_ID")
+        if not bot_id or not any(m.get("id") == bot_id for m in event.get("mentions", [])):
+            return None
+        if text.startswith(("确认 ", "完成 ")) or text == "我的待办":
+            return "请在私聊中管理个人待办。"
+    match = re.fullmatch(r"执行 (rec[A-Za-z0-9]+)\s+(.+)", text, re.DOTALL)
+    if match:
+        return execute_task(db, event["message_id"], match[2], rid=match[1])
     if text.startswith("确认 "):
         key = text[3:].strip()
         draft = db.execute("SELECT title, link FROM drafts WHERE id=?", (key,)).fetchone()
@@ -138,7 +146,14 @@ def handle(event, db):
         rid = text.split()[1]
         table("+record-upsert", "--record-id", rid, "--json", json.dumps({"状态": "已完成"}))
         return f"已完成：{rid}"
-    return None
+    if not text:
+        return None
+    context = None
+    source_id = event.get("reply_to") or event.get("root_id")
+    if source_id:
+        messages = call("im", "+messages-mget", "--message-ids", source_id, "--no-reactions")["messages"]
+        context = next((m["content"] for m in messages if m.get("message_id") == source_id and m.get("msg_type") == "text"), None)
+    return execute_task(db, event["message_id"], text, context=context)
 
 
 def main():

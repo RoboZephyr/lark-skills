@@ -71,3 +71,12 @@ class InboxFlow(unittest.TestCase):
             self.assertIn("步骤一", inbox.handle(event, db))
             self.assertIn("步骤一", inbox.handle(event, db))
             self.assertEqual(run.call_count, 1)
+            direct = dict(event, message_id="m3", content="列出三个步骤")
+            with patch.object(inbox, "table", side_effect=AssertionError("unexpected table access")):
+                self.assertIn("步骤一", inbox.handle(direct, db))
+                self.assertIn("步骤一", inbox.handle(direct, db))
+                with patch.dict(os.environ, INBOX_BOT_ID="bot"):
+                    group = dict(direct, message_id="m4", chat_type="group", content="@助手 列出三个步骤")
+                    self.assertIsNone(inbox.handle(dict(group, mentions=[{"id":"other"}]), db))
+                    self.assertIn("步骤一", inbox.handle(dict(group, mentions=[{"id":"bot","name":"助手"}]), db))
+            self.assertEqual(run.call_count, 3)
